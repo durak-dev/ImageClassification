@@ -16,6 +16,7 @@ data/
 │   ├── labels/                labels.csv, labels_corrected.csv
 │   └── images_corrected/      denoised / contrast / sharpened images
 utils/funcs.py                 helper functions
+utils/moe/                     mixture-of-experts code: wrn, pmoe, mge, data, runs
 Preprocessing.ipynb
 requirements.txt
 ```
@@ -38,6 +39,9 @@ The split is reproducible: it is stored in `data/split_manifest.csv` and reused 
 |---|---|
 | `MoE_comparisons.ipynb` | trains one ResNet backbone (or loads a saved one), then compares four heads on it: CNN, MoE, pMoE, MGE |
 | `pMoE_MGE_finetune_v2.ipynb` | trains pMoE and MGE with several head settings on a backbone |
+| `pMoE_MGE_comparison.ipynb` | trains a plain CNN, pMoE (Chowdhury et al., ICML 2023) and MGE-CNN (Zhang et al., ICCV 2019) from scratch on the same class-balanced subsets, with controls; writes `pMoE_MGE_comparison/` (`results/runs.csv`, `history_logs/`, `models/`) |
+| `pMoE_finetune.ipynb` | trains pMoE and a plain CNN the same way on the whole training set (100 epochs, SGD with momentum and a cosine schedule); writes `pMoE_finetune/` (`history_logs/`, `models/`) |
+| `Grokking.ipynb` | tries to provoke grokking (memorising first, generalising much later) in a small MLP on 4 classes of 32x32 images (800 training images, initial weights scaled by 8, AdamW with weight decay 0.3, 3500 epochs) and compares it with a normally initialised baseline on the validation and test sets. Result: grokking appears but does not beat the baseline. Needs only `data/`; writes `Grokking/` (`history_logs/`, `models/`) |
 | `ConvNeXt_finetune.ipynb` | fine-tunes a pretrained ConvNeXt-Tiny (head first, then the whole network). Runs on Colab or on a RunPod pod; writes `ConvNeXt_finetune/models/` (weights, about 110 MB, too big for GitHub) and `ConvNeXt_finetune/results/` (run log) |
 
 Each notebook writes its logs and weights to its own output folder, named like the notebook (`MoE_comparisons/` and `pMoE_MGE_finetune_v2/`, each with `models/` and `history_logs/`). The notebooks are independent: the only thing they can share is a **backbone file**. A backbone is saved as a complete Keras model (`<name>.keras`, layers and weights), so a notebook can load it without the code that built it. In the cell *Choose the backbone*, write the path (relative to the project folder) in `BACKBONE_PATH`, e.g. `'MoE_comparisons/models/backbone_6072k_20251118-210000.keras'`, or leave it `None` to train a new backbone, which is saved under an automatic name. The backbone is **frozen**: heads train only their own layers, so any head can be retrained without touching the backbone. The helpers are in `utils/resnet.py`. (`MoE_approach.ipynb` and `pMoE_MGE_finetune.ipynb` are the first versions of these notebooks and use the old `models/` and `history_logs/` folders.)

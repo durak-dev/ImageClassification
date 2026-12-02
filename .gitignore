@@ -14,6 +14,13 @@ data/test/
 models/
 features/
 
+# pMoE / MGE notebooks: decoded-image cache, class probabilities, resume checkpoints (all rebuilt)
+pMoE_MGE_comparison/cache/
+pMoE_MGE_comparison/probs/
+pMoE_MGE_comparison/checkpoints/
+pMoE_finetune/cache/
+pMoE_finetune/checkpoints/
+
 # personal Claude Code notes
 CLAUDE.local.md
 

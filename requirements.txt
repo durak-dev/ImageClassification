@@ -12,3 +12,5 @@ tensorflow
 jupyter
 ipykernel
 requests
+tqdm
+ipywidgets
