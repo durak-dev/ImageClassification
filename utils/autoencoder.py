@@ -1,0 +1,193 @@
+"""Denoising autoencoder for image clean-up: a U-Net with a pretrained VGG16 encoder.
+
+Used in Preprocessing.ipynb, section 5b: the model is trained on synthetic (damaged -> clean)
+pairs and then restores the flagged images.
+
+The dataset has no clean and damaged versions of the same picture, so we make them:
+take images the quality check rates as clean and damage copies of them (degrade_image).
+"""
+import io
+import os
+import shutil
+
+import cv2
+import numpy as np
+import matplotlib.pyplot as plt
+from PIL import Image
+import tensorflow as tf
+from tensorflow import keras
+from tensorflow.keras import layers
+from tensorflow.keras.applications import VGG16
+from tensorflow.keras.applications.vgg16 import preprocess_input
+
+from utils.funcs import split_dir
+
+KINDS = ('untouched', 'noise', 'blur', 'noise+blur')
+
+
+# ---------------------------------------------------------------------------
+# Loading images
+# ---------------------------------------------------------------------------
+
+def load_images(paths):
+    """Read image files into one uint8 array (N, 64, 64, 3). Grayscale files get 3 channels."""
+    return np.stack([np.array(Image.open(p).convert('RGB')) for p in paths])
+
+
+# ---------------------------------------------------------------------------
+# Synthetic damage
+# ---------------------------------------------------------------------------
+
+def degrade_image(image, kind, rng, noise_sigma=(10, 40), blur_sigma=(1.0, 3.0),
+                  jpeg_prob=0.5, jpeg_quality=(70, 95)):
+    """Damage a clean uint8 RGB image. Steps, in the order damage happens to real photos:
+
+    1. blur  (kind 'blur' or 'noise+blur'): Gaussian blur, sigma drawn from blur_sigma (pixels).
+    2. noise (kind 'noise' or 'noise+blur'): Gaussian grain added to every pixel and channel,
+       sigma drawn from noise_sigma (gray levels, 0-255).
+    3. JPEG  (any damaged kind, with probability jpeg_prob): the damaged image is saved as a
+       JPEG at a quality drawn from jpeg_quality and read back. The dataset files are JPEGs,
+       so the grain in a real noisy image has been through JPEG compression; this makes the
+       synthetic grain look the same. It is not a cleaning task of its own.
+    'untouched' returns the image unchanged, so the model also learns to leave good images alone.
+    rng: a numpy random generator (np.random.default_rng(seed)), so the damage is reproducible.
+    """
+    x = image.astype(np.float32)
+    if kind in ('blur', 'noise+blur'):
+        x = cv2.GaussianBlur(x, (0, 0), rng.uniform(*blur_sigma))
+    if kind in ('noise', 'noise+blur'):
+        x = x + rng.normal(0, rng.uniform(*noise_sigma), x.shape)
+    x = np.clip(x, 0, 255).astype(np.uint8)
+    if kind != 'untouched' and rng.random() < jpeg_prob:
+        buffer = io.BytesIO()
+        Image.fromarray(x).save(buffer, format='JPEG', quality=int(rng.integers(jpeg_quality[0], jpeg_quality[1] + 1)))
+        x = np.array(Image.open(buffer))
+    return x
+
+
+def make_pairs(clean, kinds, seed, **damage):
+    """Damage every image of a uint8 array (N, 64, 64, 3).
+    kinds: one kind for all images, or a list with one kind per image.
+    Returns the damaged uint8 array (same order as clean)."""
+    rng = np.random.default_rng(seed)
+    if isinstance(kinds, str):
+        kinds = [kinds] * len(clean)
+    return np.stack([degrade_image(img, kind, rng, **damage) for img, kind in zip(clean, kinds)])
+
+
+# ---------------------------------------------------------------------------
+# Model
+# ---------------------------------------------------------------------------
+
+def build_vgg_unet():
+    """U-Net with a frozen ImageNet VGG16 encoder (input and output: 64x64x3 images in [0, 1]).
+
+    encoder: VGG16 without its classifier, frozen (transfer learning, Class 17).
+             Its feature maps at 64, 32, 16 and 8 pixels are the skip connections;
+             block5 (4x4x512) is the bottleneck.
+    decoder: four times: upsample x2 -> concatenate the encoder map of the same size (skip
+             connection, Classes 21-22) -> batch normalization -> two 3x3 convolutions.
+             The batch normalization matters: without it training was unstable, because
+             the VGG16 feature values are in the hundreds while the image is 0-1.
+    output:  a 1x1 convolution predicts a CORRECTION that is added to the input image, so the
+             parts of the image that are fine only need a correction of zero (residual output).
+             The layer starts with zero weights, so training starts from 'change nothing'.
+    """
+    vgg = VGG16(weights='imagenet', include_top=False, input_shape=(64, 64, 3))
+    vgg.trainable = False
+    skip_names = ['block1_conv2', 'block2_conv2', 'block3_conv3', 'block4_conv3']
+    encoder = keras.Model(vgg.input, [vgg.get_layer(n).output for n in skip_names + ['block5_conv3']],
+                          name='vgg16_encoder')
+
+    inputs = keras.Input((64, 64, 3))                                  # values 0-1
+    x = layers.Lambda(lambda t: preprocess_input(t * 255.0), name='vgg_preprocess')(inputs)
+    *skips, x = encoder(x)
+    for filters, skip in zip([256, 128, 64, 32], reversed(skips)):
+        x = layers.UpSampling2D()(x)
+        x = layers.Concatenate()([x, skip])
+        x = layers.BatchNormalization()(x)    # VGG16 features are in the hundreds: bring them to one scale
+        x = layers.Conv2D(filters, 3, padding='same', activation='relu')(x)
+        x = layers.Conv2D(filters, 3, padding='same', activation='relu')(x)
+    # starts at zero: before training the model returns its input unchanged
+    correction = layers.Conv2D(3, 1, kernel_initializer='zeros', dtype='float32', name='correction')(x)
+    outputs = layers.Add(dtype='float32', name='restored')([inputs, correction])
+    return keras.Model(inputs, outputs, name='vgg16_unet')
+
+
+def restore(model, images, batch_size=256):
+    """Run the model on a uint8 array; returns uint8."""
+    out = model.predict(images.astype(np.float32) / 255.0, batch_size=batch_size, verbose=0)
+    return np.clip(np.round(out * 255), 0, 255).astype(np.uint8)
+
+
+def weights_available(path):
+    """True if a usable weights file exists at path. A Git LFS pointer (a small text file that
+    git-lfs did not replace by the real file) does not count."""
+    if not path or not os.path.exists(path):
+        return False
+    with open(path, 'rb') as f:
+        return not f.read(40).startswith(b'version https://git-lfs')
+
+
+# ---------------------------------------------------------------------------
+# Restoring a split (Preprocessing.ipynb, section 5b)
+# ---------------------------------------------------------------------------
+
+def restore_split(model, df_split, data_dir, split, out_sub='images_ae', batch_size=256, jpeg_quality=95):
+    """Write data/<split>/<out_sub>/: flagged images (is_noisy or is_blurry) are restored by the
+    model, all other images are copied unchanged, so the folder is a complete copy of the split
+    (like images_corrected/). Raw images are read from data/<split>/images/ and the results are
+    saved as JPEG quality 95, like fix_flagged_images.
+    Returns df_split with 'orig_path', 'path' (the new file) and 'was_restored'."""
+    src_dir, out_dir = split_dir(data_dir, split, 'images'), split_dir(data_dir, split, out_sub)
+    os.makedirs(out_dir, exist_ok=True)
+    df = df_split.copy()
+    df['orig_path'] = [os.path.join(src_dir, f) for f in df['filename']]
+    df['path'] = [os.path.join(out_dir, f) for f in df['filename']]
+    df['was_restored'] = df['is_noisy'] | df['is_blurry']
+
+    for src, dst in zip(df.loc[~df.was_restored, 'orig_path'], df.loc[~df.was_restored, 'path']):
+        shutil.copy2(src, dst)
+
+    flagged = df[df.was_restored]
+    for start in range(0, len(flagged), batch_size):
+        part = flagged.iloc[start:start + batch_size]
+        for image, dst in zip(restore(model, load_images(part['orig_path'])), part['path']):
+            Image.fromarray(image).save(dst, quality=jpeg_quality)
+
+    print(f"{split:5s}: {len(flagged)} restored, {len(df) - len(flagged)} copied -> {out_dir}")
+    return df
+
+
+# ---------------------------------------------------------------------------
+# Evaluation
+# ---------------------------------------------------------------------------
+
+def psnr(clean, images):
+    """Peak signal-to-noise ratio per image, in dB (higher = closer to the clean image).
+    Identical images would give infinity; they are counted as 60 dB."""
+    mse = ((clean.astype(np.float64) - images.astype(np.float64)) ** 2).mean(axis=(1, 2, 3))
+    return np.minimum(10 * np.log10(255.0 ** 2 / np.maximum(mse, 1e-10)), 60.0)
+
+
+def ssim(clean, images):
+    """Structural similarity per image (1 = identical): compares local brightness, contrast and
+    structure, so it reacts to lost edges and texture more than PSNR does."""
+    return tf.image.ssim(tf.constant(clean), tf.constant(images), max_val=255).numpy()
+
+
+def show_rows(rows, n=8, titles=None, size=1.6):
+    """Compare versions of the same images: one row per version, one column per image.
+    rows: {row label: uint8 array (N, H, W, 3) or list of file paths}."""
+    rows = {k: (load_images(v) if isinstance(v, list) else v) for k, v in rows.items()}
+    n = min([n] + [len(v) for v in rows.values()])
+    fig, axes = plt.subplots(len(rows), n, figsize=(n * size, len(rows) * size * 1.05), squeeze=False)
+    for r, (label, images) in enumerate(rows.items()):
+        for c in range(n):
+            axes[r, c].imshow(images[c])
+            axes[r, c].set_xticks([]); axes[r, c].set_yticks([])
+            if c == 0:
+                axes[r, c].set_ylabel(label, fontsize=9)
+            if r == 0 and titles is not None:
+                axes[r, c].set_title(str(titles[c]), fontsize=8)
+    plt.tight_layout(); plt.show()
