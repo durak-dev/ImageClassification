@@ -38,7 +38,7 @@ def load_images(paths):
 # Synthetic damage
 # ---------------------------------------------------------------------------
 
-def degrade_image(image, kind, rng, noise_sigma=(10, 40), blur_sigma=(1.0, 3.0),
+def degrade_image(image, kind, rng, noise_sigma=(10, 40), blur_sigma=(1.6, 2.8),
                   jpeg_prob=0.5, jpeg_quality=(70, 95)):
     """Damage a clean uint8 RGB image. Steps, in the order damage happens to real photos:
 
