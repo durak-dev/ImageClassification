@@ -56,10 +56,11 @@ Each notebook writes its logs and weights to its own output folder, named like t
 |---|---|---|
 | train the autoencoder from scratch | `Preprocessing.ipynb`, section 5b, *Settings* | `AE_RETRAIN = True` |
 | use the saved autoencoder weights | `Preprocessing.ipynb`, section 5b, *Settings* | `AE_RETRAIN = False` |
+| pick the branch Colab uploads checkpoints and autoencoder weights to | `utils/config.py` (`DEFAULTS`); `.env` or a Colab Secret `GITHUB_BRANCH` overrides it | `autoencoders` (default) or `checkpoints` |
 | choose the images a model is trained on | settings cell of each model notebook | `IMAGES = 'filtered'` (`images_filtered/`, default) or `IMAGES = 'deblurred'` (`images_deblurred/`, final dataset) |
 
 * **Saved weights:** `autoencoder_deblurring/vgg16_unet.weights.h5`; on Colab the copy on Google Drive (`AE_DRIVE_WEIGHTS`) is used if the file is missing. Without either file the autoencoder is trained.
-* **From scratch:** the new weights overwrite the weights file (and the Drive copy on Colab), and `images_deblurred/` is rewritten for every split. Delete older `data/{split}/images_deblurred/` folders on other machines: the model notebooks only recreate them when they are missing or incomplete. **Also delete the image caches `pMoE_finetune/cache/` and `pMoE_MGE_comparison/cache/`:** these notebooks store the loaded images there and reuse them, so without deleting them they keep training on the old deblurred images.
+* **From scratch:** the new weights overwrite the weights file (and the Drive copy on Colab), and `images_deblurred/` is rewritten for every split. **On Colab with a GitHub token, the new weights, training log and results table (`autoencoder_deblurring/`) are uploaded automatically to `GITHUB_BRANCH` (default `autoencoders`, see *Saving checkpoints to GitHub*).** The model notebooks then use the new weights directly; run `git pull` locally before pushing your own changes. If `GITHUB_BRANCH` is set to `checkpoints`, copy them to your branch yourself (`git checkout origin/checkpoints -- autoencoder_deblurring/`). Delete older `data/{split}/images_deblurred/` folders on other machines: the model notebooks only recreate them when they are missing or incomplete. **Also delete the image caches `pMoE_finetune/cache/` and `pMoE_MGE_comparison/cache/`:** these notebooks store the loaded images there and reuse them, so without deleting them they keep training on the old deblurred images.
 * **`IMAGES = 'deblurred'`:** the notebook recreates `images_deblurred/` from the weights file if needed (`ensure_deblurred`), so `Preprocessing.ipynb` does not have to be run again.
 
 ## Option A – Run locally (GPU or CPU)
@@ -121,7 +122,7 @@ The Colab disk is wiped when the session ends. If GitHub credentials are configu
 3. On Colab (including a Colab runtime selected as the kernel in VS Code) `.env` is not part of the clone, and the VS Code GitHub login cannot be used by code running on the VM. The notebook therefore asks for the token once per session in a hidden input box (kept in memory, never written to disk; leave it empty to skip uploading). `GITHUB_REPO` is taken from the clone's `origin`. To avoid typing it each time, add `GITHUB_TOKEN` as a Colab Secret (key icon in the sidebar, enable notebook access) or upload your `.env` to `/content/ImageClassification/`.
 4. On a local kernel nothing is uploaded: checkpoints are files in `checkpoints/`, which you commit and push with the normal VS Code Git integration.
 
-The settings are read by `utils/config.py` (environment → `.env` → Colab Secrets); the upload/download code is in `utils/github_sync.py`. Uploads go to `GITHUB_BRANCH` (default `checkpoints`), not to `main`, so they never conflict with code changes; merge or cherry-pick from there when you want them on `main`.
+The settings are read by `utils/config.py` (environment → `.env` → Colab Secrets); the upload/download code is in `utils/github_sync.py`. Uploads go to `GITHUB_BRANCH`: by default `autoencoders` (set in `utils/config.py`), the branch the notebooks run on; a `GITHUB_BRANCH` in `.env` (as in `.env.example`) or a Colab Secret overrides it; run `git pull` locally after a Colab run before pushing your own changes.
 
 ## Notes
 
