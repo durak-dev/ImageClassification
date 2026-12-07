@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import tensorflow as tf
 
-from utils.funcs import balance_frame, split_dir, CORRECTED_LABELS_FILE
+from utils.funcs import balance_frame, split_dir, image_folder, CORRECTED_LABELS_FILE
 
 
 def _decode(paths, size):
@@ -19,24 +19,25 @@ def _decode(paths, size):
     return np.concatenate([batch.numpy() for batch in ds])
 
 
-def load_images(data_dir, size=64, cache_dir=None):
+def load_images(data_dir, size=64, cache_dir=None, images="filtered"):
     """{split: (images uint8 (N, size, size, 3), labels int32 (N,), frame)} for train / val / test, plus
     'classes' (class_id of label 0, 1, ...; sorted train class ids). The train frame has a column 'row' = position
-    in the image array. With cache_dir the arrays are saved as <cache_dir>/<split>_<size>.npz and reused."""
+    in the image array. With cache_dir the arrays are saved as <cache_dir>/<split>_<size>_<folder>.npz and reused."""
     frames = {s: pd.read_csv(os.path.join(split_dir(data_dir, s, "labels"), CORRECTED_LABELS_FILE))
               for s in ("train", "val", "test")}
     classes = sorted(frames["train"]["class_id"].unique())
     to_label = {c: i for i, c in enumerate(classes)}
+    folder = image_folder(data_dir, images)   # "filtered" or "deblurred" (error if the deblurred images are missing)
     data = {"classes": classes}
     for split, frame in frames.items():
         frame = frame.reset_index(drop=True).assign(row=lambda f: np.arange(len(f)))
         labels = frame["class_id"].map(to_label)
         assert labels.notna().all(), f"{split} has classes that are not in train"
-        cache = os.path.join(cache_dir, f"{split}_{size}.npz") if cache_dir else None
+        cache = os.path.join(cache_dir, f"{split}_{size}_{folder}.npz") if cache_dir else None
         if cache and os.path.exists(cache):
             images = np.load(cache)["images"]
         else:
-            paths = (os.path.join(data_dir, split, "images_corrected") + "/" + frame["filename"].astype(str)).values
+            paths = (os.path.join(data_dir, split, folder) + "/" + frame["filename"].astype(str)).values
             images = _decode(paths, size)
             if cache:
                 os.makedirs(cache_dir, exist_ok=True)

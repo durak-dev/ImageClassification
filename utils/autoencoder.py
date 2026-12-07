@@ -12,6 +12,7 @@ import shutil
 
 import cv2
 import numpy as np
+import pandas as pd
 import matplotlib.pyplot as plt
 from PIL import Image
 import tensorflow as tf
@@ -20,9 +21,10 @@ from tensorflow.keras import layers
 from tensorflow.keras.applications import VGG16
 from tensorflow.keras.applications.vgg16 import preprocess_input
 
-from utils.funcs import split_dir
+from utils.funcs import split_dir, materialize_splits, SPLITS
 
 KINDS = ('untouched', 'noise', 'blur', 'noise+blur')
+WEIGHTS_FILE = os.path.join('autoencoder_img_clean', 'vgg16_unet.weights.h5')   # relative to the project root
 
 
 # ---------------------------------------------------------------------------
@@ -133,10 +135,10 @@ def weights_available(path):
 # Restoring a split (Preprocessing.ipynb, section 5b)
 # ---------------------------------------------------------------------------
 
-def restore_split(model, df_split, data_dir, split, out_sub='images_ae', batch_size=256, jpeg_quality=95):
+def restore_split(model, df_split, data_dir, split, out_sub='images_deblurred', batch_size=256, jpeg_quality=95):
     """Write data/<split>/<out_sub>/: images flagged as blurry (is_blurry) are deblurred by the
     model, all other images (the noisy ones included: the model is used for deblurring only) are
-    copied unchanged, so the folder is a complete copy of the split (like images_corrected/).
+    copied unchanged, so the folder is a complete copy of the split (like images_filtered/).
     Raw images are read from data/<split>/images/ and the results are saved as JPEG quality 95,
     like fix_flagged_images.
     Returns df_split with 'orig_path', 'path' (the new file) and 'was_restored'."""
@@ -158,6 +160,34 @@ def restore_split(model, df_split, data_dir, split, out_sub='images_ae', batch_s
 
     print(f"{split:5s}: {len(flagged)} restored, {len(df) - len(flagged)} copied -> {out_dir}")
     return df
+
+
+def ensure_deblurred(root):
+    """Make sure data/{split}/images_deblurred/ exists, for the model notebooks (IMAGES = 'deblurred').
+    If a split is missing or incomplete, it is made again exactly as in Preprocessing.ipynb, section 5b:
+    the blurry images (is_blurry in checkpoints/df_fixed.csv) are deblurred with the stored weights
+    (WEIGHTS_FILE), all others copied. Needs only files from the repository."""
+    data_dir = os.path.join(root, 'data')
+
+    def complete(split):
+        out, raw = split_dir(data_dir, split, 'images_deblurred'), split_dir(data_dir, split, 'images')
+        return os.path.isdir(out) and os.path.isdir(raw) and len(os.listdir(out)) == len(os.listdir(raw))
+
+    if all(complete(split) for split in SPLITS):
+        print('deblurred images found')
+        return
+    weights = os.path.join(root, WEIGHTS_FILE)
+    if not weights_available(weights):
+        raise FileNotFoundError(f"{weights} is missing: run git pull, "
+                                "or Preprocessing.ipynb up to section 5b")
+    # raw images of every split (skips files that are already there)
+    materialize_splits(os.path.join(data_dir, 'original'), data_dir,
+                       pd.read_csv(os.path.join(data_dir, 'split_manifest.csv')))
+    fixes = pd.read_csv(os.path.join(root, 'checkpoints', 'df_fixed.csv'))
+    model = build_vgg_unet()
+    model.load_weights(weights)
+    for split in SPLITS:
+        restore_split(model, fixes[fixes.split == split], data_dir, split)
 
 
 # ---------------------------------------------------------------------------
