@@ -21,6 +21,9 @@ pMoE_MGE_comparison/checkpoints/
 pMoE_finetune/cache/
 pMoE_finetune/checkpoints/
 
+# autoencoder notebook: damaged / restored evaluation images (rebuilt every run)
+autoencoder_deblurring/eval/
+
 # personal Claude Code notes
 CLAUDE.local.md
 

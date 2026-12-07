@@ -184,12 +184,12 @@ def make_splits(orig_dir, manifest_path, duplicates, val_frac=0.15, test_frac=0.
 
 
 def split_dir(data_dir, split, sub):
-    """Path of data/<split>/<sub> (sub = 'images', 'labels' or 'images_corrected')."""
+    """Path of data/<split>/<sub> (sub = 'images', 'labels', 'images_filtered' or 'images_deblurred')."""
     return os.path.join(data_dir, split, sub)
 
 
 def materialize_splits(orig_dir, data_dir, manifest, label_file=LABELS_FILE):
-    """Create data/{train,val,test}/{images,labels,images_corrected} and copy the
+    """Create data/{train,val,test}/{images,labels,images_filtered,images_deblurred} and copy the
     raw files of every split into images/ and labels/.
 
     labels/ gets (a) the rows of the label table belonging to that split and
@@ -209,15 +209,15 @@ def materialize_splits(orig_dir, data_dir, manifest, label_file=LABELS_FILE):
         names = list(manifest.loc[manifest['split'] == split, 'filename'])
         keep_images = set(names)
         stems = {os.path.splitext(n)[0] for n in names}
-        img_out, lab_out, fix_out = (split_dir(data_dir, split, d)
-                                     for d in ('images', 'labels', 'images_corrected'))
-        for d in (img_out, lab_out, fix_out):
+        img_out, lab_out, filtered_out, deblurred_out = (split_dir(data_dir, split, d) for d in
+                                                         ('images', 'labels', 'images_filtered', 'images_deblurred'))
+        for d in (img_out, lab_out, filtered_out, deblurred_out):
             os.makedirs(d, exist_ok=True)
 
         # remove stale files (images moved to another split by a re-split)
-        for d, keep in ((img_out, keep_images), (fix_out, keep_images)):
+        for d in (img_out, filtered_out, deblurred_out):
             for f in os.listdir(d):
-                if f not in keep:
+                if f not in keep_images:
                     os.remove(os.path.join(d, f))
         for f in os.listdir(lab_out):
             if f not in (label_file, CORRECTED_LABELS_FILE) and os.path.splitext(f)[0] not in stems:
@@ -246,7 +246,8 @@ def materialize_splits(orig_dir, data_dir, manifest, label_file=LABELS_FILE):
 def load_splits(data_dir, splits=SPLITS, label_file=LABELS_FILE, image_folder='images'):
     """All partitions in one dataframe: the label tables data/<split>/labels/<label_file>
     plus a 'path' column pointing into data/<split>/<image_folder>/ and a 'split' column.
-    Use image_folder='images_corrected' to read the restored images."""
+    Use image_folder='images_deblurred' to read the final images
+    (blurry images deblurred by the autoencoder), or 'images_filtered' for the filter version."""
     parts = []
     for split in splits:
         df = pd.read_csv(os.path.join(split_dir(data_dir, split, 'labels'), label_file))
@@ -451,7 +452,7 @@ def apply_fixes(image, denoise_strength=0, denoise_blend=0, deblur_amount=0):
     return image
 
 
-def fix_flagged_images(df, out_folder='data/images_corrected', path_col='path',
+def fix_flagged_images(df, out_folder='data/images_filtered', path_col='path',
                        noise_threshold=None, blur_threshold=None,
                        denoise_scale=0.8, denoise_range=(3.0, 15.0), noise_max_ratio=4.0,
                        deblur_range=(0.5, 2.0), blur_max_drop=1.0,
@@ -488,7 +489,7 @@ def fix_flagged_images(df, out_folder='data/images_corrected', path_col='path',
     Order: denoise -> sharpen, so sharpening does not amplify grain.
 
     With copy_unflagged=True the unflagged images are copied unchanged into
-    out_folder, so out_folder holds the complete dataset (e.g. data/train/images_corrected).
+    out_folder, so out_folder holds the complete dataset (e.g. data/train/images_filtered).
     The original files are not touched. Returns a copy of df where 'path' points
     to the file in out_folder, plus 'was_fixed', 'orig_path', 'denoise_strength',
     'denoise_blend' and 'deblur_amount' (0 = step not applied).
@@ -551,8 +552,9 @@ def fix_flagged_images(df, out_folder='data/images_corrected', path_col='path',
 
 
 def rebuild_corrected(fixes, data_dir, labels_corrected=None, jpeg_quality=95, overwrite=False):
-    """Recreate data/{split}/images_corrected/ (and labels_corrected.csv) on a fresh
-    machine such as Colab, without re-running the quality check or CLIP.
+    """Recreate data/{split}/images_filtered/ (the filter version) and labels_corrected.csv on a
+    fresh machine such as Colab, without re-running the quality check or CLIP.
+    images_deblurred/ is recreated by utils.autoencoder.ensure_deblurred.
 
     fixes: the df_fixed checkpoint (filename, split, was_fixed + the FIX_COLUMNS strengths).
            Every image gets exactly the corrections stored for it; the rest are copied.
@@ -562,7 +564,7 @@ def rebuild_corrected(fixes, data_dir, labels_corrected=None, jpeg_quality=95, o
     Needs data/{split}/images/ first: run materialize_splits(orig_dir, data_dir, manifest).
     Files that already exist are skipped (overwrite=False), so an interrupted run can resume."""
     for split, part in fixes.groupby('split'):
-        src_dir, out_dir = split_dir(data_dir, split, 'images'), split_dir(data_dir, split, 'images_corrected')
+        src_dir, out_dir = split_dir(data_dir, split, 'images'), split_dir(data_dir, split, 'images_filtered')
         missing = set(part['filename']) - set(os.listdir(src_dir))
         if missing:
             raise RuntimeError(f"{len(missing)} images of the checkpoint are not in {src_dir} "
@@ -587,3 +589,22 @@ def rebuild_corrected(fixes, data_dir, labels_corrected=None, jpeg_quality=95, o
             part.drop(columns='split').to_csv(
                 os.path.join(split_dir(data_dir, split, 'labels'), CORRECTED_LABELS_FILE), index=False)
         print('labels_corrected.csv written for', ', '.join(sorted(labels_corrected['split'].unique())))
+
+
+IMAGE_FOLDERS = {'filtered': 'images_filtered', 'deblurred': 'images_deblurred'}
+
+
+def image_folder(data_dir, images):
+    """Folder name of the chosen image version: 'filtered' (section 5 filters) or 'deblurred'
+    (section 5b autoencoder; call utils.autoencoder.ensure_deblurred(root) first)."""
+    folder = IMAGE_FOLDERS[images]
+    if images == 'deblurred':
+        for split in SPLITS:
+            path = split_dir(data_dir, split, folder)
+            n_raw = len(os.listdir(split_dir(data_dir, split, 'images')))
+            if not os.path.isdir(path) or len(os.listdir(path)) != n_raw:
+                raise FileNotFoundError(f"{path} is missing or incomplete. Make them first with "
+                                        "utils.autoencoder.ensure_deblurred(ROOT), "
+                                        "or use IMAGES = 'filtered'.")
+    print('images:', folder)
+    return folder
