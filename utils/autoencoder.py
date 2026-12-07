@@ -24,7 +24,7 @@ from tensorflow.keras.applications.vgg16 import preprocess_input
 from utils.funcs import split_dir, materialize_splits, SPLITS
 
 KINDS = ('untouched', 'noise', 'blur', 'noise+blur')
-WEIGHTS_FILE = os.path.join('autoencoder_img_clean', 'vgg16_unet.weights.h5')   # relative to the project root
+WEIGHTS_FILE = os.path.join('autoencoder_deblurring', 'vgg16_unet.weights.h5')   # relative to the project root
 
 
 # ---------------------------------------------------------------------------
