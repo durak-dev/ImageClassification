@@ -62,7 +62,7 @@ Each notebook writes its logs and weights to its own output folder, named like t
 | choose the branch Colab uploads to | `utils/config.py` (`DEFAULTS`); overridden by `GITHUB_BRANCH` in `.env` or a Colab Secret | `checkpoints` (default) |
 
 * **Saved weights:** `autoencoder_deblurring/vgg16_unet_decoder.npz`, the trained layers only (the frozen VGG16 encoder is the ImageNet weights Keras downloads); on Colab, the copy on Google Drive (`AE_DRIVE_WEIGHTS`) if the file is missing. Without either, the autoencoder is trained.
-* **After retraining:** the weights and `images_deblurred/` are overwritten. On Colab with a GitHub token, the weights, training log and results table (`autoencoder_deblurring/`) are uploaded to `GITHUB_BRANCH` (see *Saving checkpoints to GitHub*). On other machines, `git pull` and delete `data/{split}/images_deblurred/`, `pMoE_finetune/cache/` and `pMoE_MGE_comparison/cache/`: they are only rebuilt when missing, so otherwise the old deblurred images are used.
+* **After retraining:** the weights and `images_deblurred/` are overwritten. On Colab with a GitHub token, the weights, training log and results table (`autoencoder_deblurring/`) are uploaded to `GITHUB_BRANCH` (see *Saving checkpoints to GitHub*). Retraining also deletes `data/{split}/images_deblurred/`, `pMoE_finetune/cache/` and `pMoE_MGE_comparison/cache/` on the machine that retrains. On other machines, `git pull` and delete them: they are only rebuilt when missing, so otherwise the old deblurred images are used.
 * **`IMAGES = 'deblurred'`:** the notebook recreates `images_deblurred/` from the weights if it is missing or incomplete (`ensure_deblurred`), without running `Preprocessing.ipynb` again.
 
 ## Option A – Run locally (GPU or CPU)
