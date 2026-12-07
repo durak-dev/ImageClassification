@@ -59,7 +59,7 @@ Each notebook writes its logs and weights to its own output folder, named like t
 | choose the images a model is trained on | settings cell of each model notebook | `IMAGES = 'filtered'` (`images_filtered/`, default) or `IMAGES = 'deblurred'` (`images_deblurred/`, final dataset) |
 
 * **Saved weights:** `autoencoder_deblurring/vgg16_unet.weights.h5`; on Colab the copy on Google Drive (`AE_DRIVE_WEIGHTS`) is used if the file is missing. Without either file the autoencoder is trained.
-* **From scratch:** the new weights overwrite the weights file (and the Drive copy on Colab), and `images_deblurred/` is rewritten for every split. Delete older `data/{split}/images_deblurred/` folders on other machines: the model notebooks only recreate them when they are missing or incomplete.
+* **From scratch:** the new weights overwrite the weights file (and the Drive copy on Colab), and `images_deblurred/` is rewritten for every split. Delete older `data/{split}/images_deblurred/` folders on other machines: the model notebooks only recreate them when they are missing or incomplete. **Also delete the image caches `pMoE_finetune/cache/` and `pMoE_MGE_comparison/cache/`:** these notebooks store the loaded images there and reuse them, so without deleting them they keep training on the old deblurred images.
 * **`IMAGES = 'deblurred'`:** the notebook recreates `images_deblurred/` from the weights file if needed (`ensure_deblurred`), so `Preprocessing.ipynb` does not have to be run again.
 
 ## Option A – Run locally (GPU or CPU)
