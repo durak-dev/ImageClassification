@@ -103,16 +103,45 @@ def build_vgg_unet():
 
     inputs = keras.Input((64, 64, 3))                                  # values 0-1
     x = layers.Lambda(lambda t: preprocess_input(t * 255.0), name='vgg_preprocess')(inputs)
-    *skips, x = encoder(x)
-    for filters, skip in zip([256, 128, 64, 32], reversed(skips)):
-        x = layers.UpSampling2D()(x)
-        x = layers.Concatenate()([x, skip])
-        x = layers.BatchNormalization()(x)    # VGG16 features are in the hundreds: bring them to one scale
-        x = layers.Conv2D(filters, 3, padding='same', activation='relu')(x)
-        x = layers.Conv2D(filters, 3, padding='same', activation='relu')(x)
+
+    # ENCODER: skip maps e1 (64 x 64), e2 (32 x 32), e3 (16 x 16), e4 (8 x 8) and the 4 x 4 bottleneck.
+    # The frozen VGG16 always runs in inference mode (training=False, Class 17).
+    e1, e2, e3, e4, bottleneck = encoder(x, training=False)
+
+    # DECODER WITH SKIP CONNECTIONS
+    # BatchNormalization: VGG16 features are in the hundreds, so bring them to one scale
+
+    # 4 x 4 -> 8 x 8
+    d4 = layers.UpSampling2D(2)(bottleneck)
+    d4 = layers.Concatenate(name='skip_connection_4')([d4, e4])
+    d4 = layers.BatchNormalization()(d4)
+    d4 = layers.Conv2D(256, 3, padding='same', activation='relu')(d4)
+    d4 = layers.Conv2D(256, 3, padding='same', activation='relu')(d4)
+
+    # 8 x 8 -> 16 x 16
+    d3 = layers.UpSampling2D(2)(d4)
+    d3 = layers.Concatenate(name='skip_connection_3')([d3, e3])
+    d3 = layers.BatchNormalization()(d3)
+    d3 = layers.Conv2D(128, 3, padding='same', activation='relu')(d3)
+    d3 = layers.Conv2D(128, 3, padding='same', activation='relu')(d3)
+
+    # 16 x 16 -> 32 x 32
+    d2 = layers.UpSampling2D(2)(d3)
+    d2 = layers.Concatenate(name='skip_connection_2')([d2, e2])
+    d2 = layers.BatchNormalization()(d2)
+    d2 = layers.Conv2D(64, 3, padding='same', activation='relu')(d2)
+    d2 = layers.Conv2D(64, 3, padding='same', activation='relu')(d2)
+
+    # 32 x 32 -> 64 x 64
+    d1 = layers.UpSampling2D(2)(d2)
+    d1 = layers.Concatenate(name='skip_connection_1')([d1, e1])
+    d1 = layers.BatchNormalization()(d1)
+    d1 = layers.Conv2D(32, 3, padding='same', activation='relu')(d1)
+    d1 = layers.Conv2D(32, 3, padding='same', activation='relu')(d1)
+
     # starts at zero: before training the model returns its input unchanged
-    correction = layers.Conv2D(3, 1, kernel_initializer='zeros', dtype='float32', name='correction')(x)
-    outputs = layers.Add(dtype='float32', name='restored')([inputs, correction])
+    correction = layers.Conv2D(3, 1, kernel_initializer='zeros', name='correction')(d1)
+    outputs = layers.Add(name='restored')([inputs, correction])
     return keras.Model(inputs, outputs, name='vgg16_unet')
 
 

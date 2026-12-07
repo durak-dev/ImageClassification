@@ -30,10 +30,10 @@ If your files are still in `data/images` and `data/labels.csv`, move them to `da
 2. **Split** the unique images 70/15/15 (stratified by class, two-step) **before** any preprocessing. Files are copied to `data/{split}/images` and `data/{split}/labels`.
 3. **Quality check** (noise, blur, contrast) – thresholds are picked on `train` only.
 4. **Restoration** with filters reads `data/{split}/images` and writes `data/{split}/images_filtered` (kept for comparison).
-   **Section 5b** trains an autoencoder (U-Net with a frozen ImageNet VGG16 encoder, `utils/autoencoder.py`, L1 loss) to remove noise and blur. The data has no clean/distorted pairs, so clean training images are distorted on purpose (noise, blur, both; partly re-saved as JPEG so the grain looks real) and the network learns to undo it. Compared with the filters (PSNR/SSIM on held-out val images, and visually) it is clearly better at deblurring but not at denoising, where it loses fine detail, so it is used for **deblurring only**: `images_deblurred` holds the blurry images deblurred and all others unchanged. The weights are stored in `autoencoder_deblurring/vgg16_unet.weights.h5` and loaded instead of retraining. The model notebooks select the images with `IMAGES = 'filtered'` (default) or `'deblurred'`; the deblurred images are recreated from the weights (`ensure_deblurred`, `utils/autoencoder.py`).
+   **Section 5b** trains an autoencoder (U-Net with a frozen ImageNet VGG16 encoder, `utils/autoencoder.py`, L1 loss) to remove noise and blur. The data has no clean/distorted pairs, so clean training images are distorted on purpose (noise, blur, both; partly re-saved as JPEG so the grain looks real) and the network learns to undo it. Compared with the filters (PSNR/SSIM on held-out val images, and visually) it is clearly better at deblurring but not at denoising, where it loses fine detail, so it is used for **deblurring only**: `images_deblurred` holds the blurry images deblurred and all others unchanged. The weights are stored in `autoencoder_deblurring/vgg16_unet.weights.h5` and loaded instead of retraining (see *Settings* below). The model notebooks select the images with `IMAGES = 'filtered'` (default) or `'deblurred'`; the deblurred images are recreated from the weights (`ensure_deblurred`, `utils/autoencoder.py`).
 5. **CLIP** first compares how well it recognises the raw, filtered and autoencoder images: deblurring helps, neither denoising method does, so **no denoising is done** and `images_deblurred` is the final dataset. CLIP then audits its labels in all three splits and `labels_corrected.csv` is written per split.
 
-**The images are only deblurred, not denoised, because denoising was not effective.** The final dataset `data/{split}/images_deblurred/` holds the blurry images deblurred by the autoencoder; noisy and clean images stay as they are.
+**The images are only deblurred, not denoised, because denoising was not effective.** The final dataset `data/{split}/images_deblurred/` holds the blurry images deblurred by the autoencoder; noisy and clean images stay as they are. The model notebooks use the filtered images by default; set `IMAGES = 'deblurred'` to train on the final dataset (see *Settings* below).
 
 The split is reproducible: it is stored in `data/split_manifest.csv` and reused on later runs. Delete that file only if you want a new split.
 
@@ -49,6 +49,18 @@ The split is reproducible: it is stored in `data/split_manifest.csv` and reused 
 | `ConvNeXt_finetune.ipynb` | fine-tunes a pretrained ConvNeXt-Tiny (head first, then the whole network). Runs on Colab or on a RunPod pod; writes `ConvNeXt_finetune/models/` (weights, about 110 MB, too big for GitHub) and `ConvNeXt_finetune/results/` (run log) |
 
 Each notebook writes its logs and weights to its own output folder, named like the notebook (`MoE_comparisons/` and `pMoE_MGE_finetune_v2/`, each with `models/` and `history_logs/`). The notebooks are independent: the only thing they can share is a **backbone file**. A backbone is saved as a complete Keras model (`<name>.keras`, layers and weights), so a notebook can load it without the code that built it. In the cell *Choose the backbone*, write the path (relative to the project folder) in `BACKBONE_PATH`, e.g. `'MoE_comparisons/models/backbone_6072k_20251118-210000.keras'`, or leave it `None` to train a new backbone, which is saved under an automatic name. The backbone is **frozen**: heads train only their own layers, so any head can be retrained without touching the backbone. The helpers are in `utils/resnet.py`. (`MoE_approach.ipynb` and `pMoE_MGE_finetune.ipynb` are the first versions of these notebooks and use the old `models/` and `history_logs/` folders.)
+
+## Settings
+
+| to | notebook and cell | set |
+|---|---|---|
+| train the autoencoder from scratch | `Preprocessing.ipynb`, section 5b, *Settings* | `AE_RETRAIN = True` |
+| use the saved autoencoder weights | `Preprocessing.ipynb`, section 5b, *Settings* | `AE_RETRAIN = False` |
+| choose the images a model is trained on | settings cell of each model notebook | `IMAGES = 'filtered'` (`images_filtered/`, default) or `IMAGES = 'deblurred'` (`images_deblurred/`, final dataset) |
+
+* **Saved weights:** `autoencoder_deblurring/vgg16_unet.weights.h5`; on Colab the copy on Google Drive (`AE_DRIVE_WEIGHTS`) is used if the file is missing. Without either file the autoencoder is trained.
+* **From scratch:** the new weights overwrite the weights file (and the Drive copy on Colab), and `images_deblurred/` is rewritten for every split. Delete older `data/{split}/images_deblurred/` folders on other machines: the model notebooks only recreate them when they are missing or incomplete.
+* **`IMAGES = 'deblurred'`:** the notebook recreates `images_deblurred/` from the weights file if needed (`ensure_deblurred`), so `Preprocessing.ipynb` does not have to be run again.
 
 ## Option A – Run locally (GPU or CPU)
 
@@ -116,4 +128,4 @@ The settings are read by `utils/config.py` (environment → `.env` → Colab Sec
 * `git pull` before you start so everyone uses the same `funcs.py`, data and split manifest.
 * `data/train`, `data/val` and `data/test` are generated and git-ignored; do not commit them.
 * Only exact duplicates (identical file bytes) are detected. Re-encoded or resized copies of the same picture have different hashes and are not caught.
-* To train on the cleaned data: `load_splits(DATA_DIR, label_file=CORRECTED_LABELS_FILE, image_folder='images_deblurred')` (the final images), or `image_folder='images_filtered'` for the filter version.
+* To train on the cleaned data, choose the images with `IMAGES` in the model notebook (see *Settings*); the notebooks load the corrected labels (`labels_corrected.csv`).
