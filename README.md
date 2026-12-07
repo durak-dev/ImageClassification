@@ -52,6 +52,12 @@ The split is reproducible: it is stored in `data/split_manifest.csv` and reused 
 
 Each notebook writes its logs and weights to its own output folder, named like the notebook (`MoE_comparisons/` and `pMoE_MGE_finetune_v2/`, each with `models/` and `history_logs/`). The notebooks are independent: the only thing they can share is a **backbone file**. A backbone is saved as a complete Keras model (`<name>.keras`, layers and weights), so a notebook can load it without the code that built it. In the cell *Choose the backbone*, write the path (relative to the project folder) in `BACKBONE_PATH`, e.g. `'MoE_comparisons/models/backbone_6072k_20251118-210000.keras'`, or leave it `None` to train a new backbone, which is saved under an automatic name. The backbone is **frozen**: heads train only their own layers, so any head can be retrained without touching the backbone. The helpers are in `utils/resnet.py`. (`MoE_approach.ipynb` and `pMoE_MGE_finetune.ipynb` are the first versions of these notebooks and use the old `models/` and `history_logs/` folders.)
 
+## Running with the deblurred images
+
+To train a model on the deblurred images, open any model notebook, set `IMAGES = 'deblurred'` in its settings cell, and run it top to bottom. `images_deblurred/` is created automatically from the saved weights.
+
+To retrain the autoencoder, run `Preprocessing.ipynb` with `AE_RETRAIN = True` in section 5b.
+
 ## Settings
 
 | to | notebook and cell | set |
