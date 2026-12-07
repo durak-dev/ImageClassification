@@ -1,10 +1,10 @@
 """Denoising autoencoder for image clean-up: a U-Net with a pretrained VGG16 encoder.
 
-Used in Preprocessing.ipynb, section 5b: the model is trained on synthetic (damaged -> clean)
+Used in Preprocessing.ipynb, section 5b: the model is trained on synthetic (distorted -> clean)
 pairs and then restores the flagged images.
 
-The dataset has no clean and damaged versions of the same picture, so we make them:
-take images the quality check rates as clean and damage copies of them (degrade_image).
+The dataset has no clean and distorted versions of the same picture, so we make them:
+take images the quality check rates as clean and distort copies of them (degrade_image).
 """
 import io
 import os
@@ -35,22 +35,22 @@ def load_images(paths):
 
 
 # ---------------------------------------------------------------------------
-# Synthetic damage
+# Synthetic distortion
 # ---------------------------------------------------------------------------
 
 def degrade_image(image, kind, rng, noise_sigma=(10, 40), blur_sigma=(1.6, 2.8),
                   jpeg_prob=0.5, jpeg_quality=(70, 95)):
-    """Damage a clean uint8 RGB image. Steps, in the order damage happens to real photos:
+    """Distort a clean uint8 RGB image. Steps, in the order distortion happens to real photos:
 
     1. blur  (kind 'blur' or 'noise+blur'): Gaussian blur, sigma drawn from blur_sigma (pixels).
     2. noise (kind 'noise' or 'noise+blur'): Gaussian grain added to every pixel and channel,
        sigma drawn from noise_sigma (gray levels, 0-255).
-    3. JPEG  (any damaged kind, with probability jpeg_prob): the damaged image is saved as a
+    3. JPEG  (any distorted kind, with probability jpeg_prob): the distorted image is saved as a
        JPEG at a quality drawn from jpeg_quality and read back. The dataset files are JPEGs,
        so the grain in a real noisy image has been through JPEG compression; this makes the
        synthetic grain look the same. It is not a cleaning task of its own.
     'untouched' returns the image unchanged, so the model also learns to leave good images alone.
-    rng: a numpy random generator (np.random.default_rng(seed)), so the damage is reproducible.
+    rng: a numpy random generator (np.random.default_rng(seed)), so the distortion is reproducible.
     """
     x = image.astype(np.float32)
     if kind in ('blur', 'noise+blur'):
@@ -65,14 +65,14 @@ def degrade_image(image, kind, rng, noise_sigma=(10, 40), blur_sigma=(1.6, 2.8),
     return x
 
 
-def make_pairs(clean, kinds, seed, **damage):
-    """Damage every image of a uint8 array (N, 64, 64, 3).
+def make_pairs(clean, kinds, seed, **distortion):
+    """Distort every image of a uint8 array (N, 64, 64, 3).
     kinds: one kind for all images, or a list with one kind per image.
-    Returns the damaged uint8 array (same order as clean)."""
+    Returns the distorted uint8 array (same order as clean)."""
     rng = np.random.default_rng(seed)
     if isinstance(kinds, str):
         kinds = [kinds] * len(clean)
-    return np.stack([degrade_image(img, kind, rng, **damage) for img, kind in zip(clean, kinds)])
+    return np.stack([degrade_image(img, kind, rng, **distortion) for img, kind in zip(clean, kinds)])
 
 
 # ---------------------------------------------------------------------------
@@ -134,17 +134,18 @@ def weights_available(path):
 # ---------------------------------------------------------------------------
 
 def restore_split(model, df_split, data_dir, split, out_sub='images_ae', batch_size=256, jpeg_quality=95):
-    """Write data/<split>/<out_sub>/: flagged images (is_noisy or is_blurry) are restored by the
-    model, all other images are copied unchanged, so the folder is a complete copy of the split
-    (like images_corrected/). Raw images are read from data/<split>/images/ and the results are
-    saved as JPEG quality 95, like fix_flagged_images.
+    """Write data/<split>/<out_sub>/: images flagged as blurry (is_blurry) are deblurred by the
+    model, all other images (the noisy ones included: the model is used for deblurring only) are
+    copied unchanged, so the folder is a complete copy of the split (like images_corrected/).
+    Raw images are read from data/<split>/images/ and the results are saved as JPEG quality 95,
+    like fix_flagged_images.
     Returns df_split with 'orig_path', 'path' (the new file) and 'was_restored'."""
     src_dir, out_dir = split_dir(data_dir, split, 'images'), split_dir(data_dir, split, out_sub)
     os.makedirs(out_dir, exist_ok=True)
     df = df_split.copy()
     df['orig_path'] = [os.path.join(src_dir, f) for f in df['filename']]
     df['path'] = [os.path.join(out_dir, f) for f in df['filename']]
-    df['was_restored'] = df['is_noisy'] | df['is_blurry']
+    df['was_restored'] = df['is_blurry']
 
     for src, dst in zip(df.loc[~df.was_restored, 'orig_path'], df.loc[~df.was_restored, 'path']):
         shutil.copy2(src, dst)

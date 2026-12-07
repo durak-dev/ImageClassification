@@ -15,7 +15,7 @@ data/
 │   ├── images/                raw copies of the images of that split
 │   ├── labels/                labels.csv, labels_corrected.csv
 │   ├── images_corrected/      denoised / sharpened images (filters, section 5)
-│   └── images_ae/             flagged images cleaned by the autoencoder (section 5b)
+│   └── images_ae/             blurry images deblurred by the autoencoder (section 5b)
 utils/funcs.py                 helper functions
 utils/moe/                     mixture-of-experts code: wrn, pmoe, mge, data, runs
 Preprocessing.ipynb
@@ -30,7 +30,7 @@ If your files are still in `data/images` and `data/labels.csv`, move them to `da
 2. **Split** the unique images 70/15/15 (stratified by class, two-step) **before** any preprocessing. Files are copied to `data/{split}/images` and `data/{split}/labels`.
 3. **Quality check** (noise, blur, contrast) – thresholds are picked on `train` only.
 4. **Restoration** reads `data/{split}/images` and writes `data/{split}/images_corrected`.
-   **Section 5b** does the same with a denoising autoencoder (a U-Net with a frozen ImageNet VGG16 encoder, code in `utils/autoencoder.py`) and writes `data/{split}/images_ae`. The data has no clean/damaged pairs, so clearly clean training images are damaged on purpose (noise, blur, both; part of them also re-saved as JPEG only so the synthetic grain looks like the grain in the real JPEG files) and the network learns to undo it. One network does both jobs: it is trained on a mix of noise, blur and both, is never told which damage an image has, and uses an L1 (mean absolute error) loss, which keeps more detail than MSE. The blur strength of the synthetic damage is calibrated so its sharpness matches the real blurry images. It is compared with the section-5 filters (PSNR/SSIM on held-out val images). The weights go to `autoencoder_img_clean/vgg16_unet.weights.h5` and are loaded instead of retrained when they exist.
+   **Section 5b** does the same with a denoising autoencoder (a U-Net with a frozen ImageNet VGG16 encoder, code in `utils/autoencoder.py`) and writes `data/{split}/images_ae`. The data has no clean/distorted pairs, so clean training images are distorted on purpose (noise, blur, both; part of them also re-saved as JPEG only so the synthetic grain looks like the grain in the real JPEG files) and the network learns to undo it. It uses L1 loss. Compared with the section-5 filters (PSNR/SSIM on held-out val images & visualy), it is better at deblurring but no better at denoising, where it also loses fine detail in very noisy images. It is therefore trained for both but used for deblurring only: in `images_ae` the blurry images are deblurred and all others are copied unchanged. The weights go to `autoencoder_img_clean/vgg16_unet.weights.h5` and are loaded instead of retrained when they exist.
 5. **CLIP label audit** on `train` + `val` (not `test`), then `labels_corrected.csv` per split.
 
 The split is reproducible: it is stored in `data/split_manifest.csv` and reused on later runs. Delete that file only if you want a new split.
