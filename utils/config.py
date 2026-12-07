@@ -10,7 +10,7 @@ Settings used by utils/github_sync.py:
                  (fine-grained token: "Contents: Read and write")
   GITHUB_REPO    "owner/name", e.g. "durak-dev/ImageClassification"
                  (optional: defaults to the repo the project was cloned from)
-  GITHUB_BRANCH  branch that receives the uploads (default "autoencoders";
+  GITHUB_BRANCH  branch that receives the uploads (default "checkpoints";
                  it is created from the repo's default branch if missing)
 
 This module never prints or returns the token except through get().
@@ -23,7 +23,7 @@ import getpass
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENV_PATH = os.path.join(PROJECT_ROOT, '.env')
 
-DEFAULTS = {'GITHUB_BRANCH': 'autoencoders'}
+DEFAULTS = {'GITHUB_BRANCH': 'checkpoints'}
 
 
 def _parse_env_file(path):

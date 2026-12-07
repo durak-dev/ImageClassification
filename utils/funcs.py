@@ -554,8 +554,7 @@ def fix_flagged_images(df, out_folder='data/images_filtered', path_col='path',
 def rebuild_corrected(fixes, data_dir, labels_corrected=None, jpeg_quality=95, overwrite=False):
     """Recreate data/{split}/images_filtered/ (the filter version) and labels_corrected.csv on a
     fresh machine such as Colab, without re-running the quality check or CLIP.
-    The deblurred images (data/{split}/images_deblurred/) are not rebuilt here: see
-    utils.autoencoder.ensure_deblurred (recreates them from the autoencoder weights).
+    images_deblurred/ is recreated by utils.autoencoder.ensure_deblurred.
 
     fixes: the df_fixed checkpoint (filename, split, was_fixed + the FIX_COLUMNS strengths).
            Every image gets exactly the corrections stored for it; the rest are copied.
@@ -596,9 +595,8 @@ IMAGE_FOLDERS = {'filtered': 'images_filtered', 'deblurred': 'images_deblurred'}
 
 
 def image_folder(data_dir, images):
-    """Folder name of the chosen image version: images='filtered' (section 5 filters, rebuilt by
-    rebuild_corrected) or 'deblurred' (section 5b autoencoder). The deblurred images are
-    recreated from the autoencoder weights by utils.autoencoder.ensure_deblurred(root): call it first."""
+    """Folder name of the chosen image version: 'filtered' (section 5 filters) or 'deblurred'
+    (section 5b autoencoder; call utils.autoencoder.ensure_deblurred(root) first)."""
     folder = IMAGE_FOLDERS[images]
     if images == 'deblurred':
         for split in SPLITS:

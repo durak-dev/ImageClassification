@@ -1,10 +1,8 @@
-"""Denoising autoencoder for image clean-up: a U-Net with a pretrained VGG16 encoder.
+"""Denoising autoencoder: an encoder–decoder with skip connections (U-Net style) whose encoder is a frozen
+ImageNet VGG16. Used in Preprocessing.ipynb, section 5b.
 
-Used in Preprocessing.ipynb, section 5b: the model is trained on synthetic (distorted -> clean)
-pairs and then restores the flagged images.
-
-The dataset has no clean and distorted versions of the same picture, so we make them:
-take images the quality check rates as clean and distort copies of them (degrade_image).
+The dataset has no (distorted, clean) pairs, so they are made: clean images are distorted on purpose
+(degrade_image) and the network learns to undo the distortion.
 """
 import io
 import os
@@ -24,7 +22,7 @@ from tensorflow.keras.applications.vgg16 import preprocess_input
 from utils.funcs import split_dir, materialize_splits, SPLITS
 
 KINDS = ('untouched', 'noise', 'blur', 'noise+blur')
-WEIGHTS_FILE = os.path.join('autoencoder_deblurring', 'vgg16_unet.weights.h5')   # relative to the project root
+WEIGHTS_FILE = os.path.join('autoencoder_deblurring', 'vgg16_unet_decoder.npz')   # relative to the project root
 
 
 # ---------------------------------------------------------------------------
@@ -42,17 +40,16 @@ def load_images(paths):
 
 def degrade_image(image, kind, rng, noise_sigma=(10, 40), blur_sigma=(1.6, 2.8),
                   jpeg_prob=0.5, jpeg_quality=(70, 95)):
-    """Distort a clean uint8 RGB image. Steps, in the order distortion happens to real photos:
+    """Distort a clean uint8 RGB image, in the order distortion happens to real photos:
 
     1. blur  (kind 'blur' or 'noise+blur'): Gaussian blur, sigma drawn from blur_sigma (pixels).
-    2. noise (kind 'noise' or 'noise+blur'): Gaussian grain added to every pixel and channel,
+    2. noise (kind 'noise' or 'noise+blur'): Gaussian grain on every pixel and channel,
        sigma drawn from noise_sigma (gray levels, 0-255).
-    3. JPEG  (any distorted kind, with probability jpeg_prob): the distorted image is saved as a
-       JPEG at a quality drawn from jpeg_quality and read back. The dataset files are JPEGs,
-       so the grain in a real noisy image has been through JPEG compression; this makes the
-       synthetic grain look the same. It is not a cleaning task of its own.
+    3. JPEG  (distorted kinds, with probability jpeg_prob): saved as JPEG at a quality drawn from
+       jpeg_quality and read back. The dataset files are JPEGs, so real grain has been through
+       JPEG compression; this makes the synthetic grain look the same.
     'untouched' returns the image unchanged, so the model also learns to leave good images alone.
-    rng: a numpy random generator (np.random.default_rng(seed)), so the distortion is reproducible.
+    rng: np.random.default_rng(seed), so the distortion is reproducible.
     """
     x = image.astype(np.float32)
     if kind in ('blur', 'noise+blur'):
@@ -82,18 +79,19 @@ def make_pairs(clean, kinds, seed, **distortion):
 # ---------------------------------------------------------------------------
 
 def build_vgg_unet():
-    """U-Net with a frozen ImageNet VGG16 encoder (input and output: 64x64x3 images in [0, 1]).
+    """Encoder–decoder with skip connections (U-Net style) whose encoder is a frozen ImageNet VGG16
+    (input and output: 64x64x3 images in [0, 1]).
 
     encoder: VGG16 without its classifier, frozen (transfer learning, Class 17).
              Its feature maps at 64, 32, 16 and 8 pixels are the skip connections;
              block5 (4x4x512) is the bottleneck.
     decoder: four times: upsample x2 -> concatenate the encoder map of the same size (skip
              connection, Classes 21-22) -> batch normalization -> two 3x3 convolutions.
-             The batch normalization matters: without it training was unstable, because
-             the VGG16 feature values are in the hundreds while the image is 0-1.
-    output:  a 1x1 convolution predicts a CORRECTION that is added to the input image, so the
-             parts of the image that are fine only need a correction of zero (residual output).
-             The layer starts with zero weights, so training starts from 'change nothing'.
+             Batch normalization brings the VGG16 features (values in the hundreds) and the
+             decoder features to one scale, which keeps training stable.
+    output:  a 1x1 convolution predicts a correction that is added to the input image (residual
+             output), so parts that are fine only need a correction of zero. It starts with zero
+             weights, so training starts from 'change nothing'.
     """
     vgg = VGG16(weights='imagenet', include_top=False, input_shape=(64, 64, 3))
     vgg.trainable = False
@@ -109,7 +107,6 @@ def build_vgg_unet():
     e1, e2, e3, e4, bottleneck = encoder(x, training=False)
 
     # DECODER WITH SKIP CONNECTIONS
-    # BatchNormalization: VGG16 features are in the hundreds, so bring them to one scale
 
     # 4 x 4 -> 8 x 8
     d4 = layers.UpSampling2D(2)(bottleneck)
@@ -151,13 +148,26 @@ def restore(model, images, batch_size=256):
     return np.clip(np.round(out * 255), 0, 255).astype(np.uint8)
 
 
-def weights_available(path):
-    """True if a usable weights file exists at path. A Git LFS pointer (a small text file that
-    git-lfs did not replace by the real file) does not count."""
-    if not path or not os.path.exists(path):
-        return False
-    with open(path, 'rb') as f:
-        return not f.read(40).startswith(b'version https://git-lfs')
+def decoder_layers(model):
+    """All layers except the frozen VGG16 encoder: the part of the network that is trained."""
+    return [layer for layer in model.layers if layer.name != 'vgg16_encoder']
+
+
+def save_decoder_weights(model, path):
+    """Save only the trained layers (~16 MB instead of ~75 MB for the whole network).
+    The frozen encoder is left out: build_vgg_unet loads the same ImageNet weights again."""
+    np.savez(path, *[w for layer in decoder_layers(model) for w in layer.get_weights()])
+
+
+def load_decoder_weights(model, path):
+    """Load weights saved by save_decoder_weights into a model from build_vgg_unet."""
+    with np.load(path) as f:
+        weights = [f[f'arr_{i}'] for i in range(len(f.files))]
+    for layer in decoder_layers(model):
+        n = len(layer.get_weights())
+        if n:
+            layer.set_weights(weights[:n])
+            weights = weights[n:]
 
 
 # ---------------------------------------------------------------------------
@@ -165,11 +175,9 @@ def weights_available(path):
 # ---------------------------------------------------------------------------
 
 def restore_split(model, df_split, data_dir, split, out_sub='images_deblurred', batch_size=256, jpeg_quality=95):
-    """Write data/<split>/<out_sub>/: images flagged as blurry (is_blurry) are deblurred by the
-    model, all other images (the noisy ones included: the model is used for deblurring only) are
-    copied unchanged, so the folder is a complete copy of the split (like images_filtered/).
-    Raw images are read from data/<split>/images/ and the results are saved as JPEG quality 95,
-    like fix_flagged_images.
+    """Write data/<split>/<out_sub>/, a complete copy of the split: images flagged as blurry
+    (is_blurry) are deblurred by the model, all others are copied unchanged.
+    Input: data/<split>/images/; output: JPEG quality 95, as in section 5.
     Returns df_split with 'orig_path', 'path' (the new file) and 'was_restored'."""
     src_dir, out_dir = split_dir(data_dir, split, 'images'), split_dir(data_dir, split, out_sub)
     os.makedirs(out_dir, exist_ok=True)
@@ -193,9 +201,9 @@ def restore_split(model, df_split, data_dir, split, out_sub='images_deblurred', 
 
 def ensure_deblurred(root):
     """Make sure data/{split}/images_deblurred/ exists, for the model notebooks (IMAGES = 'deblurred').
-    If a split is missing or incomplete, it is made again exactly as in Preprocessing.ipynb, section 5b:
-    the blurry images (is_blurry in checkpoints/df_fixed.csv) are deblurred with the stored weights
-    (WEIGHTS_FILE), all others copied. Needs only files from the repository."""
+    A missing or incomplete split is made as in Preprocessing.ipynb, section 5b: the blurry images
+    (is_blurry in checkpoints/df_fixed.csv) are deblurred with the stored weights (WEIGHTS_FILE),
+    all others copied. Needs only files from the repository."""
     data_dir = os.path.join(root, 'data')
 
     def complete(split):
@@ -206,15 +214,14 @@ def ensure_deblurred(root):
         print('deblurred images found')
         return
     weights = os.path.join(root, WEIGHTS_FILE)
-    if not weights_available(weights):
-        raise FileNotFoundError(f"{weights} is missing: run git pull, "
-                                "or Preprocessing.ipynb up to section 5b")
+    if not os.path.exists(weights):
+        raise FileNotFoundError(f"{weights} is missing: run git pull, or Preprocessing.ipynb section 5b")
     # raw images of every split (skips files that are already there)
     materialize_splits(os.path.join(data_dir, 'original'), data_dir,
                        pd.read_csv(os.path.join(data_dir, 'split_manifest.csv')))
     fixes = pd.read_csv(os.path.join(root, 'checkpoints', 'df_fixed.csv'))
     model = build_vgg_unet()
-    model.load_weights(weights)
+    load_decoder_weights(model, weights)
     for split in SPLITS:
         restore_split(model, fixes[fixes.split == split], data_dir, split)
 
