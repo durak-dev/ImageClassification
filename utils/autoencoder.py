@@ -90,8 +90,8 @@ def build_vgg_unet():
              Batch normalization brings the VGG16 features (values in the hundreds) and the
              decoder features to one scale, which keeps training stable.
     output:  a 1x1 convolution predicts a correction that is added to the input image (residual
-             output), so parts that are fine only need a correction of zero. It starts with zero
-             weights, so training starts from 'change nothing'.
+             output). Its weights start at zero, so training starts from the input image instead
+             of a random output.
     """
     vgg = VGG16(weights='imagenet', include_top=False, input_shape=(64, 64, 3))
     vgg.trainable = False
