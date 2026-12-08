@@ -7,8 +7,9 @@ import os
 import numpy as np
 import pandas as pd
 import tensorflow as tf
+import keras
 
-from utils.funcs import balance_frame, split_dir, image_folder, CORRECTED_LABELS_FILE
+from utils.funcs import balance_frame, split_dir, CORRECTED_LABELS_FILE
 
 
 def _decode(paths, size):
@@ -19,15 +20,16 @@ def _decode(paths, size):
     return np.concatenate([batch.numpy() for batch in ds])
 
 
-def load_images(data_dir, size=64, cache_dir=None, images="filtered"):
+def load_images(data_dir, size=64, cache_dir=None):
     """{split: (images uint8 (N, size, size, 3), labels int32 (N,), frame)} for train / val / test, plus
     'classes' (class_id of label 0, 1, ...; sorted train class ids). The train frame has a column 'row' = position
-    in the image array. With cache_dir the arrays are saved as <cache_dir>/<split>_<size>_<folder>.npz and reused."""
+    in the image array. Images come from data/<split>/images_deblurred/ (utils.autoencoder.ensure_deblurred).
+    With cache_dir the arrays are saved as <cache_dir>/<split>_<size>_images_deblurred.npz and reused."""
     frames = {s: pd.read_csv(os.path.join(split_dir(data_dir, s, "labels"), CORRECTED_LABELS_FILE))
               for s in ("train", "val", "test")}
     classes = sorted(frames["train"]["class_id"].unique())
     to_label = {c: i for i, c in enumerate(classes)}
-    folder = image_folder(data_dir, images)   # "filtered" or "deblurred" (error if the deblurred images are missing)
+    folder = "images_deblurred"
     data = {"classes": classes}
     for split, frame in frames.items():
         frame = frame.reset_index(drop=True).assign(row=lambda f: np.arange(len(f)))
@@ -45,6 +47,19 @@ def load_images(data_dir, size=64, cache_dir=None, images="filtered"):
         assert len(images) == len(frame)
         data[split] = (images, labels.values.astype("int32"), frame)
     return data
+
+
+def keep_classes(data, classes):
+    """load_images' output restricted to `classes` (class ids): labels renumbered 0, 1, ... in the order of `classes`,
+    and the frames' 'row' renumbered to match the smaller image arrays."""
+    to_label = {c: i for i, c in enumerate(classes)}
+    out = {"classes": list(classes)}
+    for split in ("train", "val", "test"):
+        images, _, frame = data[split]
+        keep = frame["class_id"].isin(classes).values
+        frame = frame[keep].reset_index(drop=True).assign(row=lambda f: np.arange(len(f)))
+        out[split] = (images[keep], frame["class_id"].map(to_label).values.astype("int32"), frame)
+    return out
 
 
 def balanced_subset(frame, n, seed):
@@ -88,14 +103,17 @@ def mix_batch(x, y, mixup_alpha=0.2, cutmix_alpha=1.0):
     return mixed, lam * y + (1.0 - lam) * y2
 
 
-def to_dataset(images, labels, n_classes, train=False, seed=0, batch=128):
-    """Batches of (float32 0-255 images, one-hot labels). train=True: new order every epoch, random horizontal
-    flip, then MixUp or CutMix per batch. Otherwise the images are left as they are (validation / test)."""
+def to_dataset(images, labels, n_classes, shuffle=False, augment=False, seed=0, batch=128):
+    """Batches of (float32 0-255 images, one-hot labels).
+    shuffle: a new order every epoch. augment: a random horizontal flip and a random shift by up to 4 pixels per
+    image (the border is mirrored), then MixUp or CutMix per batch. Without either, the images are used as they are."""
     ds = tf.data.Dataset.from_tensor_slices((images, labels))
-    if train:
+    if shuffle:
         ds = ds.shuffle(len(labels), seed=seed, reshuffle_each_iteration=True)
     ds = ds.batch(batch).map(lambda x, y: (tf.cast(x, tf.float32), tf.one_hot(y, n_classes)),
                              num_parallel_calls=tf.data.AUTOTUNE)
-    if train:
-        ds = ds.map(lambda x, y: mix_batch(tf.image.random_flip_left_right(x), y), num_parallel_calls=tf.data.AUTOTUNE)
+    if augment:
+        move = keras.Sequential([keras.layers.RandomFlip("horizontal", seed=seed),
+                                 keras.layers.RandomTranslation(4 / 64, 4 / 64, fill_mode="reflect", seed=seed)])
+        ds = ds.map(lambda x, y: mix_batch(move(x, training=True), y), num_parallel_calls=tf.data.AUTOTUNE)
     return ds.prefetch(tf.data.AUTOTUNE)

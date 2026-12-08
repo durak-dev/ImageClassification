@@ -17,7 +17,7 @@ def wrn_block(x, channels, stride):
 
 
 def wrn_trunk(x, k=4):
-    """Stem + groups 1 and 2: 64x64x3 -> 32x32x(32k). Shared by the CNN, pMoE and every MGE expert."""
+    """Stem + groups 1 and 2: 64x64x3 -> 32x32x(32k). Shared by the CNN and pMoE."""
     x = layers.Rescaling(1 / 255)(x)
     x = layers.Conv2D(16, 3, padding="same")(x)
     x = wrn_block(x, 16 * k, 1)          # group 1: 64x64

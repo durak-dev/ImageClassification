@@ -1,19 +1,17 @@
 import os
-import math
 import shutil
 
 import cv2
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 from PIL import Image
 from sklearn.model_selection import train_test_split
 
 import torch
 
 # Plotting lives in utils/plotting.py now. Re-exported here so older notebooks that do
-# `from utils.funcs import *` (plot_images, plot_history, first_name) keep working.
-from utils.plotting import plot_images, plot_history, first_name  # noqa: F401
+# `from utils.funcs import *` (plot_images, first_name) keep working.
+from utils.plotting import plot_images, first_name  # noqa: F401
 
 
 # ---------------------------------------------------------------------------
@@ -442,8 +440,7 @@ FIX_COLUMNS = ('denoise_strength', 'denoise_blend', 'deblur_amount')
 
 def apply_fixes(image, denoise_strength=0, denoise_blend=0, deblur_amount=0):
     """Run the corrections with given strengths (0 = skip that step), in the order
-    denoise -> sharpen. fix_flagged_images works the strengths out per image;
-    rebuild_corrected replays the stored ones."""
+    denoise -> sharpen. fix_flagged_images works the strengths out per image."""
     if denoise_strength:
         cleaned = denoise_image(image, strength=denoise_strength)
         image = np.clip(denoise_blend * cleaned + (1 - denoise_blend) * image, 0, 255).astype(np.uint8)
@@ -551,60 +548,11 @@ def fix_flagged_images(df, out_folder='data/images_filtered', path_col='path',
     return df
 
 
-def rebuild_corrected(fixes, data_dir, labels_corrected=None, jpeg_quality=95, overwrite=False):
-    """Recreate data/{split}/images_filtered/ (the filter version) and labels_corrected.csv on a
-    fresh machine such as Colab, without re-running the quality check or CLIP.
-    images_deblurred/ is recreated by utils.autoencoder.ensure_deblurred.
-
-    fixes: the df_fixed checkpoint (filename, split, was_fixed + the FIX_COLUMNS strengths).
-           Every image gets exactly the corrections stored for it; the rest are copied.
-    labels_corrected: optional table (filename, split, class_id, description), written as
-           data/{split}/labels/labels_corrected.csv. It is written last, so its presence
-           means the rebuild finished.
-    Needs data/{split}/images/ first: run materialize_splits(orig_dir, data_dir, manifest).
-    Files that already exist are skipped (overwrite=False), so an interrupted run can resume."""
-    for split, part in fixes.groupby('split'):
-        src_dir, out_dir = split_dir(data_dir, split, 'images'), split_dir(data_dir, split, 'images_filtered')
-        missing = set(part['filename']) - set(os.listdir(src_dir))
-        if missing:
-            raise RuntimeError(f"{len(missing)} images of the checkpoint are not in {src_dir} "
-                               "(was the checkpoint made with a different split_manifest.csv?)")
-        os.makedirs(out_dir, exist_ok=True)
-        written = 0
-        for _, row in part.iterrows():
-            src, dst = os.path.join(src_dir, row['filename']), os.path.join(out_dir, row['filename'])
-            if os.path.exists(dst) and not overwrite:
-                continue
-            if bool(row['was_fixed']):
-                image = np.array(Image.open(src).convert('RGB'))
-                image = apply_fixes(image, **{c: float(row.get(c, 0.0)) for c in FIX_COLUMNS})
-                Image.fromarray(image).save(dst, quality=jpeg_quality)
-            else:
-                shutil.copy2(src, dst)
-            written += 1
-        print(f"{split:5s}: {written} images written, {int(part['was_fixed'].sum())} of {len(part)} corrected -> {out_dir}")
-
-    if labels_corrected is not None:
-        for split, part in labels_corrected.groupby('split'):
-            part.drop(columns='split').to_csv(
-                os.path.join(split_dir(data_dir, split, 'labels'), CORRECTED_LABELS_FILE), index=False)
-        print('labels_corrected.csv written for', ', '.join(sorted(labels_corrected['split'].unique())))
-
-
-IMAGE_FOLDERS = {'filtered': 'images_filtered', 'deblurred': 'images_deblurred'}
-
-
-def image_folder(data_dir, images):
-    """Folder name of the chosen image version: 'filtered' (section 5 filters) or 'deblurred'
-    (section 5b autoencoder; call utils.autoencoder.ensure_deblurred(root) first)."""
-    folder = IMAGE_FOLDERS[images]
-    if images == 'deblurred':
-        for split in SPLITS:
-            path = split_dir(data_dir, split, folder)
-            n_raw = len(os.listdir(split_dir(data_dir, split, 'images')))
-            if not os.path.isdir(path) or len(os.listdir(path)) != n_raw:
-                raise FileNotFoundError(f"{path} is missing or incomplete. Make them first with "
-                                        "utils.autoencoder.ensure_deblurred(ROOT), "
-                                        "or use IMAGES = 'filtered'.")
-    print('images:', folder)
-    return folder
+def write_corrected_labels(labels_corrected, data_dir):
+    """Write data/{split}/labels/labels_corrected.csv from the labels_corrected checkpoint
+    (filename, split, class_id, description). The model notebooks call this on every run, so the
+    labels on disk always match checkpoints/labels_corrected.csv."""
+    for split, part in labels_corrected.groupby('split'):
+        part.drop(columns='split').to_csv(
+            os.path.join(split_dir(data_dir, split, 'labels'), CORRECTED_LABELS_FILE), index=False)
+    print('labels_corrected.csv written for', ', '.join(sorted(labels_corrected['split'].unique())))

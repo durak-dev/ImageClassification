@@ -14,12 +14,9 @@ data/test/
 models/
 features/
 
-# pMoE / MGE notebooks: decoded-image cache, class probabilities, resume checkpoints (all rebuilt)
-pMoE_MGE_comparison/cache/
-pMoE_MGE_comparison/probs/
-pMoE_MGE_comparison/checkpoints/
-pMoE_finetune/cache/
-pMoE_finetune/checkpoints/
+# pMoE notebook: decoded-image cache and resume checkpoints (both rebuilt)
+pMoE_vs_Dense/cache/
+pMoE_vs_Dense/checkpoints/
 
 # autoencoder notebook: damaged / restored evaluation images (rebuilt every run)
 autoencoder_deblurring/eval/
