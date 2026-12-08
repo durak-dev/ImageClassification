@@ -200,7 +200,7 @@ def restore_split(model, df_split, data_dir, split, out_sub='images_deblurred', 
 
 
 def ensure_deblurred(root):
-    """Make sure data/{split}/images_deblurred/ exists, for the model notebooks (IMAGES = 'deblurred').
+    """Make sure data/{split}/images_deblurred/ exists, for the model notebooks.
     A missing or incomplete split is made as in Preprocessing.ipynb, section 5b: the blurry images
     (is_blurry in checkpoints/df_fixed.csv) are deblurred with the stored weights (WEIGHTS_FILE),
     all others copied. Needs only files from the repository."""
