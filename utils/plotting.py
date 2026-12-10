@@ -2,6 +2,7 @@
 
   Images     plot_images            a grid of images from a dataframe (preprocessing, label checks)
              show_expert_patches    which patches a pMoE expert picked on one image
+  pMoE       show_patch_shares      how often each patch position is kept, per expert (heatmaps)
 
 utils/funcs.py still offers plot_images and first_name (it imports them from here),
 so older notebooks that do `from utils.funcs import *` keep working.
@@ -65,8 +66,8 @@ def plot_images(data, path_col='path', title_cols=None, n=None, ncols=8,
 def show_expert_patches(image, top_idx, grid, expert=None, ax=None):
     """Draw which patches the pMoE experts picked for ONE image.
     image   : (size, size, 3) array
-    top_idx : (k, l) patch numbers for this image  (= expert_choices(...)[0][i])
-    grid    : (H, W) patch grid                    (= expert_choices(...)[2])
+    top_idx : (k, l) patch numbers for this image  (= pmoe.kept_patches(...)[0][i])
+    grid    : (H, W) patch grid                    (= pmoe.kept_patches(...)[1])
     expert  : None -> one panel per expert; or one expert number -> a single panel
     Each picked patch is outlined in the expert's colour (patch p is at row p // W, column p % W)."""
     size_h, size_w = image.shape[0], image.shape[1]
@@ -89,4 +90,26 @@ def show_expert_patches(image, top_idx, grid, expert=None, ax=None):
         a.set_title(f"expert {e}"); a.axis("off")
     if ax is None:
         plt.tight_layout(); plt.show()
+
+
+def show_patch_shares(idx, grid):
+    """Heatmaps of how often a pMoE layer keeps each patch position: all experts together, then each expert.
+    idx  : (images, k, l) patch numbers  (= pmoe.kept_patches(...)[0])
+    grid : (H, W) patch grid             (= pmoe.kept_patches(...)[1])
+    All panels share one colour scale; a random choice would keep every position equally often (1 / (H * W))."""
+    n = grid[0] * grid[1]
+    maps = [np.bincount(idx.ravel(), minlength=n).reshape(grid) / idx.size]
+    maps += [np.bincount(idx[:, e].ravel(), minlength=n).reshape(grid) / idx[:, e].size for e in range(idx.shape[1])]
+    top = max(m.max() for m in maps)
+    fig, axes = plt.subplots(math.ceil(len(maps) / 3), 3, figsize=(9, 3 * math.ceil(len(maps) / 3)), squeeze=False)
+    for k, ax in enumerate(axes.ravel()):
+        ax.axis("off")
+        if k >= len(maps):
+            continue
+        ax.imshow(maps[k], cmap="Blues", vmin=0, vmax=top)
+        for (r, c), v in np.ndenumerate(maps[k]):
+            ax.text(c, r, f"{v:.0%}", ha="center", va="center", fontsize=8, color="white" if v > 0.6 * top else "black")
+        ax.set_title("all experts" if k == 0 else f"expert {k - 1}")
+    fig.suptitle(f"Share of the kept patches at each position (random choice: {1 / n:.0%} each)")
+    plt.tight_layout(); plt.show()
 
